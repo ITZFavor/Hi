@@ -16,29 +16,40 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.8
-      - name: Unpack project
+      - name: Find project
         run: |
-          unzip -q TheGrin-project.zip
-          ls
+          echo "::notice title=Repo files::$(ls -A | grep -v '^.git$' | tr '\n' ' ')"
+          for z in *.zip; do
+            if [ -f "$z" ]; then unzip -q -o "$z" -d unpacked; fi
+          done
+          DIR=$(find . -maxdepth 4 -name build.gradle -not -path './.git/*' | head -n 1 | xargs -r dirname)
+          if [ -z "$DIR" ]; then
+            echo "::error title=No project found::There is no build.gradle in the repo and no .zip file at the top level. Upload TheGrin-project.zip to the top of the repo without extracting it."
+            exit 1
+          fi
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+          echo "::notice title=Project folder::$DIR"
       - name: Build
-        working-directory: grinmod
-        run: gradle build --console=plain > build.log 2>&1
+        run: |
+          cd "$PROJECT_DIR"
+          gradle build --console=plain > build.log 2>&1
       - name: Show errors
         if: failure()
-        working-directory: grinmod
         run: |
+          cd "$PROJECT_DIR" 2>/dev/null || exit 0
+          [ -f build.log ] || exit 0
           OUT=$(grep -E "error:|What went wrong" -A2 build.log | grep -v '^--$' | head -30 || true)
           if [ -z "$OUT" ]; then OUT=$(tail -n 20 build.log); fi
           MSG=$(printf '%s' "$OUT" | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
           echo "::error title=Build errors::$MSG"
       - name: Check jar
-        working-directory: grinmod
         run: |
+          cd "$PROJECT_DIR"
           JAR=$(ls build/libs/*.jar | grep -v sources | head -n 1)
           unzip -l "$JAR" | grep -q "fabric.mod.json" || { echo "::error title=Bad jar::fabric.mod.json is missing from the jar"; exit 1; }
-          mkdir -p ../out
-          cp "$JAR" ../out/TheGrin-1.0.jar
-          echo "::notice title=Jar check::OK - $(du -k ../out/TheGrin-1.0.jar | cut -f1) KB, fabric.mod.json present, sounds: $(unzip -l "$JAR" | grep -c '\.ogg'), images: $(unzip -l "$JAR" | grep -c '\.png')"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp "$JAR" "$GITHUB_WORKSPACE/out/TheGrin-1.0.jar"
+          echo "::notice title=Jar check::OK - $(du -k "$GITHUB_WORKSPACE/out/TheGrin-1.0.jar" | cut -f1) KB, sounds: $(unzip -l "$JAR" | grep -c '\.ogg'), images: $(unzip -l "$JAR" | grep -c '\.png')"
       - uses: actions/upload-artifact@v4
         with:
           name: TheGrin-jar
